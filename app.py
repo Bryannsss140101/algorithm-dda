@@ -1,39 +1,46 @@
-from flask import Flask, render_template, request, jsonify
-from algorithms.dda import DDA
-from models.pixel import *
+from flask import Flask, abort, jsonify, request
 
-app = Flask(__name__)
+from algorithms.dda import DDA
+from models.pixel import RGB, Pixel, Position
+
+MAX_COORDINATE = 10_000
+
+app = Flask(__name__, static_folder="web", static_url_path="")
 
 
 @app.route("/")
 def index():
-    return render_template("index.html")
+    # The page asks this server for the pixels instead of using web/dda.js.
+    with app.open_resource("web/index.html", "r", encoding="utf-8") as page:
+        return page.read().replace("<body>", '<body data-api="/draw">')
 
 
 @app.route("/draw", methods=["POST"])
 def draw():
-    data = request.json
-    p0 = Position(int(data['x0']), int(data['y0']))
-    p1 = Position(int(data['x1']), int(data['y1']))
-    color = RGB(data["r"], data["g"], data["b"])
-    size = data["size"]
+    data = request.get_json()
+    try:
+        x0, y0, x1, y1 = (int(data[key]) for key in ("x0", "y0", "x1", "y1"))
+        color = RGB(int(data["r"]), int(data["g"]), int(data["b"]))
+        size = int(data["size"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        abort(400)
+    if max(map(abs, (x0, y0, x1, y1))) > MAX_COORDINATE:
+        abort(400)
 
-    points = DDA(p0, p1)
+    pixels = [Pixel(point, color, size) for point in DDA(Position(x0, y0), Position(x1, y1))]
 
-    pixels = []
-    for point in points:
-        pixel = Pixel(point, color, size)
-        pixels.append(
+    return jsonify(
+        [
             {
                 "x": pixel.position.x,
                 "y": pixel.position.y,
                 "size": pixel.size,
                 "color": pixel.color.to_hex(),
             }
-        )
-
-    return jsonify(pixels)
+            for pixel in pixels
+        ]
+    )
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run()
